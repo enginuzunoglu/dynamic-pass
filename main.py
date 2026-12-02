@@ -1,537 +1,480 @@
-import sys
-import sqlite3
-import random
-import os
-
+import sys, sqlite3, random
 import PyQt5.QtWidgets
-from PyQt5.QtGui import QPixmap, QFont, QStandardItemModel
-from PyQt5.QtCore import QTimer, Qt
+from PyQt5.QtGui import QPixmap, QFont
+from PyQt5.QtCore import *
+
+# ==============================================================================
+# DynamicPass - Auto-Rotating Graphical Password System (Changing Passwords)
+# Author: Engin Uzunoğlu
+# Concept: Users choose a fixed sequence of icons. The system dynamically
+# generates random 1-character tokens for each icon every 120 seconds.
+# Users never need to manually change their password. Includes a Security Trap step.
+# ==============================================================================
 
 
-# --- Database Initialization ---
-def init_db():
-    conn = sqlite3.connect("veriler.db")
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            first_name TEXT,
-            last_name TEXT,
-            username TEXT PRIMARY KEY,
-            password_sequence TEXT,
-            is_blocked INTEGER DEFAULT 0
-        )
-    """)
-    conn.commit()
-    conn.close()
-
-
-# --- Available 8 Items Pool ---
-ITEMS_POOL = [
-    ("A1", "A1-Microphone", "1.png"),
-    ("A2", "A2-Key", "2.png"),
-    ("A3", "A3-Scale", "3.png"),
-    ("A4", "A4-Egg", "4.png"),
-    ("A5", "A5-Chef", "5.png"),
-    ("A6", "A6-Factory", "6.png"),
-    ("A7", "A7-Snake", "7.png"),
-    ("A8", "A8-Bag", "8.png"),
-]
-
-
-class LoginWindow(PyQt5.QtWidgets.QWidget):
+class Pencere(PyQt5.QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
-        init_db()
-
-        self.sayac_say = 120
-        self.saniye_baslangic = False
-        self.current_tokens = {}  # {item_index (1-8): token_char}
-        self.timer = None
-
-        self.token_labels = []
-        self.image_labels = []
-
-        self.v_box_top = None
-        self.h_box_row1 = None
-        self.h_box_row2 = None
-
-        self.label_timer = None
-        self.btn_generate = None
-
-        self.label_username = None
-        self.label_password = None
-        self.input_username = None
-        self.input_password = None
-
-        self.btn_login = None
-        self.btn_register = None
-        self.label_status = None
-        self.label_footer = None
-        self.register_window = None
-
         self.init_ui()
         self.showMaximized()
 
     def init_ui(self):
-        self.setWindowTitle("DynamicPass - Auto-Rotating Graphical Password System")
+        self.setWindowTitle("DynamicPass - Changing Passwords Concept Demo")
+        self.saniye_ilk_baslangic = 0
+        self.setGeometry(500, 100, 300, 200)
 
-        # --- Header Banner / Concept Info ---
-        header_box = PyQt5.QtWidgets.QVBoxLayout()
-
-        title_lbl = PyQt5.QtWidgets.QLabel("🔒 DynamicPass System (No Password Changes Required)")
-        title_lbl.setFont(QFont("Arial", 16, QFont.Bold))
-        title_lbl.setAlignment(Qt.AlignCenter)
-        title_lbl.setStyleSheet("color: #1a5276;")
-
-        desc_lbl = PyQt5.QtWidgets.QLabel(
-            "Welcome! You never need to change your password again.\n"
-            "Your master password is a sequence of icons. The characters assigned to each icon change automatically "
-            "every 120 seconds, protecting you against Keyloggers and Shoulder Surfing."
+        # --- Concept Banner Header ---
+        self.h_box_banner = PyQt5.QtWidgets.QHBoxLayout()
+        self.etiket_baslik = PyQt5.QtWidgets.QLabel(
+            "🔒 DynamicPass: Auto-Rotating Graphical Password System\n"
+            "You never need to change your master password! Icons remain fixed while tokens rotate every 120 seconds."
         )
-        desc_lbl.setFont(QFont("Arial", 10))
-        desc_lbl.setAlignment(Qt.AlignCenter)
-        desc_lbl.setStyleSheet("color: #34495e; background-color: #ebf5fb; padding: 8px; border-radius: 6px;")
+        self.etiket_baslik.setFont(QFont(None, 12))
+        self.etiket_baslik.setAlignment(Qt.AlignCenter)
+        self.etiket_baslik.setStyleSheet("background-color: #ebf5fb; color: #1a5276; padding: 10px; border-radius: 6px; font-weight: bold;")
+        self.h_box_banner.addWidget(self.etiket_baslik)
 
-        header_box.addWidget(title_lbl)
-        header_box.addWidget(desc_lbl)
+        self.v_box_etiketler = PyQt5.QtWidgets.QVBoxLayout()
+        self.v_box_yazilar = PyQt5.QtWidgets.QVBoxLayout()
+        self.h_box_butonlar = PyQt5.QtWidgets.QHBoxLayout()
+        self.h_box_girisler = PyQt5.QtWidgets.QHBoxLayout()
+        self.v_box_tumu_alt = PyQt5.QtWidgets.QVBoxLayout()
+        self.h_box_tumu_alt = PyQt5.QtWidgets.QHBoxLayout()
 
-        # --- Top Section: 8 Cards Grid (4x2) ---
-        self.v_box_top = PyQt5.QtWidgets.QVBoxLayout()
-        self.h_box_row1 = PyQt5.QtWidgets.QHBoxLayout()
-        self.h_box_row2 = PyQt5.QtWidgets.QHBoxLayout()
+        # UI Labels in English
+        self.etiket_tckimlik = PyQt5.QtWidgets.QLabel("Username")  # 1 (Formerly TC)
+        self.etiket_parola = PyQt5.QtWidgets.QLabel("Dynamic Password")  # 2
+        self.yazi_tckimlik = PyQt5.QtWidgets.QLineEdit()  # 3
+        self.yazi_parola = PyQt5.QtWidgets.QLineEdit()  # 4
+        self.yazi_parola.setEchoMode(PyQt5.QtWidgets.QLineEdit.Password)  # Mask password input
+        self.yazi_tckimlik.setPlaceholderText("Enter username")
+        self.yazi_parola.setPlaceholderText("Enter 4-character token sequence")
 
-        for index, (code, title, img_name) in enumerate(ITEMS_POOL, start=1):
-            card_vbox = PyQt5.QtWidgets.QVBoxLayout()
+        self.buton_yeni_parola = PyQt5.QtWidgets.QPushButton("Set Password")  # 5
+        self.buton_giris = PyQt5.QtWidgets.QPushButton("Login")  # 6
+        self.buton_giris.setDisabled(1)
+        self.buton_sayi_uret = PyQt5.QtWidgets.QPushButton("Generate Tokens")
+        self.etiket_uyari = PyQt5.QtWidgets.QLabel()
+        self.etiket_yazar = PyQt5.QtWidgets.QLabel("Engin Uzunoğlu | Changing Passwords Demo")
+        self.etiket_sayac = PyQt5.QtWidgets.QLabel()
+        self.etiket_sayac.setFont(QFont(None, 13))
 
-            # Dynamic Token Display Label (1 character)
-            token_label = PyQt5.QtWidgets.QLabel("-")
-            token_label.setFont(QFont("Arial", 18, QFont.Bold))
-            token_label.setAlignment(Qt.AlignCenter)
-            token_label.setStyleSheet("background-color: #ffff7f; border: 1px solid #ccc; padding: 4px; border-radius: 4px;")
-            self.token_labels.append(token_label)
+        self.v_box_etiketler.addWidget(self.etiket_tckimlik)  # 1 ile 2 alt alta
+        self.v_box_etiketler.addWidget(self.etiket_parola)
+        self.v_box_yazilar.addWidget(self.yazi_tckimlik)  # 3 ile 4 alt alta
+        self.v_box_yazilar.addWidget(self.yazi_parola)
+        self.h_box_girisler.addLayout(self.v_box_etiketler)  # 1,2 ve 3,4 yan yana
+        self.h_box_girisler.addLayout(self.v_box_yazilar)
+        self.h_box_butonlar.addWidget(self.buton_yeni_parola)  # 5,6 yan yana
+        self.h_box_butonlar.addWidget(self.buton_giris)
+        self.h_box_etiket_sayac = PyQt5.QtWidgets.QHBoxLayout()
+        self.h_box_etiket_sayac.addStretch()
+        self.h_box_etiket_sayac.addWidget(self.etiket_sayac)
 
-            # Info Layout (Code + Image)
-            info_hbox = PyQt5.QtWidgets.QHBoxLayout()
+        self.v_box_tumu_alt.addLayout(self.h_box_banner)
+        self.v_box_tumu_alt.addLayout(self.h_box_etiket_sayac)
+        self.v_box_tumu_alt.addWidget(self.buton_sayi_uret)
+        self.v_box_tumu_alt.addLayout(self.h_box_girisler)  # 1,2,3,4 ve 5,6 alt alta
+        self.v_box_tumu_alt.addLayout(self.h_box_butonlar)
+        self.v_box_tumu_alt.addWidget(self.etiket_uyari)
 
-            code_label = PyQt5.QtWidgets.QLabel(code)
-            code_label.setFont(QFont("Arial", 14, QFont.Bold))
+        self.h_box_tumu_alt.addStretch()  # tümü ortaya alınıp sağdan soldan sıkıştırılıyor.
+        self.h_box_tumu_alt.addLayout(self.v_box_tumu_alt)
+        self.h_box_tumu_alt.addStretch()
 
-            img_label = PyQt5.QtWidgets.QLabel()
-            img_path = os.path.join("resimler", img_name)
-            if os.path.exists(img_path):
-                img_label.setPixmap(QPixmap(img_path).scaled(60, 60, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            else:
-                img_label.setText("[Img]")
+        self.v_box_tumu = PyQt5.QtWidgets.QVBoxLayout()
+        self.ana_tablo()
+        self.v_box_tumu.addLayout(self.v_box_ust)
+        self.v_box_tumu.addStretch()
+        self.v_box_tumu.addLayout(self.h_box_tumu_alt)
+        self.v_box_tumu.addStretch()
+        self.v_box_tumu.addWidget(self.etiket_yazar)
+        self.setLayout(self.v_box_tumu)
 
-            info_hbox.addWidget(code_label)
-            info_hbox.addWidget(img_label)
+        self.buton_sayi_uret.clicked.connect(self.sayi_uret)
+        self.buton_yeni_parola.clicked.connect(self.parola_belirle)
+        self.buton_giris.clicked.connect(self.parola_dogrulama)
 
-            card_vbox.addWidget(token_label)
-            card_vbox.addLayout(info_hbox)
-
-            if index <= 4:
-                self.h_box_row1.addLayout(card_vbox)
-            else:
-                self.h_box_row2.addLayout(card_vbox)
-
-        self.v_box_top.addLayout(self.h_box_row1)
-        self.v_box_top.addLayout(self.h_box_row2)
-
-        # --- Center Section: Timer & Controls ---
-        self.label_timer = PyQt5.QtWidgets.QLabel("Click 'Generate Tokens' to start timer.")
-        self.label_timer.setFont(QFont("Arial", 12))
-        self.label_timer.setAlignment(Qt.AlignCenter)
-
-        self.btn_generate = PyQt5.QtWidgets.QPushButton("Generate / Refresh Tokens")
-        self.btn_generate.setFont(QFont("Arial", 11, QFont.Bold))
-        self.btn_generate.setFixedHeight(35)
-        self.btn_generate.clicked.connect(self.generate_tokens)
-
-        # --- Form Section: Username & Password Inputs ---
-        self.label_username = PyQt5.QtWidgets.QLabel("Username:")
-        self.label_password = PyQt5.QtWidgets.QLabel("Dynamic Password:")
-        self.label_username.setFont(QFont("Arial", 11))
-        self.label_password.setFont(QFont("Arial", 11))
-
-        self.input_username = PyQt5.QtWidgets.QLineEdit()
-        self.input_password = PyQt5.QtWidgets.QLineEdit()
-        self.input_password.setEchoMode(PyQt5.QtWidgets.QLineEdit.Password)
-        self.input_username.setPlaceholderText("Enter username")
-        self.input_password.setPlaceholderText("Enter 4-character token sequence")
-
-        form_vbox_labels = PyQt5.QtWidgets.QVBoxLayout()
-        form_vbox_labels.addWidget(self.label_username)
-        form_vbox_labels.addWidget(self.label_password)
-
-        form_vbox_inputs = PyQt5.QtWidgets.QVBoxLayout()
-        form_vbox_inputs.addWidget(self.input_username)
-        form_vbox_inputs.addWidget(self.input_password)
-
-        form_hbox = PyQt5.QtWidgets.QHBoxLayout()
-        form_hbox.addLayout(form_vbox_labels)
-        form_hbox.addLayout(form_vbox_inputs)
-
-        # --- Action Buttons ---
-        self.btn_login = PyQt5.QtWidgets.QPushButton("Login")
-        self.btn_register = PyQt5.QtWidgets.QPushButton("Set Password / Register")
-        self.btn_login.setFont(QFont("Arial", 11, QFont.Bold))
-        self.btn_register.setFont(QFont("Arial", 11))
-
-        self.btn_login.setDisabled(True)
-        self.btn_login.clicked.connect(self.verify_login)
-        self.btn_register.clicked.connect(self.open_register_window)
-
-        btn_hbox = PyQt5.QtWidgets.QHBoxLayout()
-        btn_hbox.addWidget(self.btn_register)
-        btn_hbox.addWidget(self.btn_login)
-
-        # Status Banner
-        self.label_status = PyQt5.QtWidgets.QLabel("")
-        self.label_status.setAlignment(Qt.AlignCenter)
-        self.label_status.setFont(QFont("Arial", 12))
-
-        # Footer
-        self.label_footer = PyQt5.QtWidgets.QLabel("DynamicPass - Changing Passwords Concept Demo | Engin Uzunoğlu")
-        self.label_footer.setAlignment(Qt.AlignCenter)
-        self.label_footer.setStyleSheet("color: #666; font-size: 11px;")
-
-        # Assemble Form Box
-        v_box_form = PyQt5.QtWidgets.QVBoxLayout()
-        v_box_form.addWidget(self.label_timer)
-        v_box_form.addWidget(self.btn_generate)
-        v_box_form.addSpacing(10)
-        v_box_form.addLayout(form_hbox)
-        v_box_form.addLayout(btn_hbox)
-        v_box_form.addWidget(self.label_status)
-
-        h_box_center = PyQt5.QtWidgets.QHBoxLayout()
-        h_box_center.addStretch()
-        h_box_center.addLayout(v_box_form)
-        h_box_center.addStretch()
-
-        # Overall Layout
-        main_layout = PyQt5.QtWidgets.QVBoxLayout()
-        main_layout.addLayout(header_box)
-        main_layout.addSpacing(10)
-        main_layout.addLayout(self.v_box_top)
-        main_layout.addStretch()
-        main_layout.addLayout(h_box_center)
-        main_layout.addStretch()
-        main_layout.addWidget(self.label_footer)
-
-        self.setLayout(main_layout)
-
-    def start_timer(self):
-        if not self.saniye_baslangic:
-            self.timer = QTimer(self)
-            self.timer.timeout.connect(self.update_countdown)
-            self.timer.start(1000)
-            self.saniye_baslangic = True
-
-    def update_countdown(self):
+    def sayac(self):
         self.sayac_say -= 1
-        self.label_timer.setText(f"Tokens will refresh in {self.sayac_say} seconds.")
-        if self.sayac_say <= 0:
-            self.generate_tokens()
+        self.etiket_sayac.setText("Password tokens will refresh in {} seconds!".format(str(self.sayac_say)))
+        if self.sayac_say < 1:
+            self.sayi_uret()
 
-    def generate_tokens(self):
-        self.sayac_say = 120
-        self.start_timer()
-        self.btn_login.setEnabled(True)
+    def parola_dogrulama(self):
+        self.con = sqlite3.connect("veriler.db")
+        self.cursor = self.con.cursor()
 
-        # Pool of 1-character tokens (Digits, Letters, Symbols)
-        symbols_pool = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%&*"
-        chosen_tokens = random.sample(symbols_pool, len(ITEMS_POOL))
-
-        self.current_tokens = {}
-        for idx, token in enumerate(chosen_tokens, start=1):
-            self.current_tokens[idx] = token
-            self.token_labels[idx - 1].setText(token)
-            self.token_labels[idx - 1].setStyleSheet("background-color: #ffff7f; border: 1px solid #999; border-radius: 4px;")
-
-    def show_message(self, message, is_error=False, is_blocked=False):
-        self.label_status.setText(message)
-        if is_blocked:
-            self.label_status.setStyleSheet("background-color: #ff4d4d; color: white; padding: 6px; font-weight: bold; border-radius: 4px;")
-        elif is_error:
-            self.label_status.setStyleSheet("background-color: #ff9999; color: black; padding: 6px; border-radius: 4px;")
-        else:
-            self.label_status.setStyleSheet("background-color: #4CAF50; color: white; padding: 6px; font-weight: bold; border-radius: 4px;")
-
-    def verify_login(self):
-        username = self.input_username.text().strip()
-        entered_password = self.input_password.text().strip()
-
-        if not username or not entered_password:
-            self.show_message("Please fill in all fields!", is_error=True)
-            return
-
-        conn = sqlite3.connect("veriler.db")
-        cursor = conn.cursor()
-
-        cursor.execute("SELECT first_name, last_name, password_sequence, is_blocked FROM users WHERE username=?", (username,))
-        user_data = cursor.fetchone()
-
-        if not user_data:
-            # Check legacy table schema
-            try:
-                cursor.execute("SELECT Ad, Soyad, Parola, Parola_Iptal FROM bilgi WHERE TC=?", (username,))
-                user_data = cursor.fetchone()
-            except sqlite3.OperationalError:
-                pass
-
-        if not user_data:
-            self.show_message("User not found!", is_error=True)
-            conn.close()
-            return
-
-        first_name, last_name, seq_str, is_blocked = user_data
-
-        if int(is_blocked) == 1:
-            self.show_message(f"Account for '{first_name} {last_name}' is BLOCKED!", is_blocked=True)
-            conn.close()
-            return
-
-        # Parse stored password sequence string e.g. "[1, 3, 5, 7, 8]"
+        # Check new 'users' table or legacy 'bilgi' table
         try:
-            seq_clean = seq_str.strip("[]").replace(" ", "").split(",")
-            sequence = [int(x) for x in seq_clean if x]
-        except (ValueError, AttributeError):
-            self.show_message("Invalid user password sequence format in DB!", is_error=True)
-            conn.close()
-            return
+            self.cursor.execute("select * from users where username=?", (self.yazi_tckimlik.text(),))
+            data_raw = self.cursor.fetchall()
+            if len(data_raw) != 0:
+                # Map users table fields (first_name, last_name, username, password_sequence, is_blocked)
+                data = [(data_raw[0][0], data_raw[0][1], data_raw[0][2], data_raw[0][3], data_raw[0][4])]
+            else:
+                self.cursor.execute("select * from bilgi where TC=?", (self.yazi_tckimlik.text(),))
+                data = self.cursor.fetchall()
+        except sqlite3.OperationalError:
+            self.cursor.execute("select * from bilgi where TC=?", (self.yazi_tckimlik.text(),))
+            data = self.cursor.fetchall()
 
-        if len(sequence) < 5:
-            self.show_message("Corrupted password sequence in DB!", is_error=True)
-            conn.close()
-            return
-
-        password_item_indices = sequence[:4]  # First 4 choices = true password
-        trap_item_index = sequence[4]          # 5th choice = security trap
-
-        # 1. Trap Token Validation
-        expected_trap_token = self.current_tokens.get(trap_item_index, "")
-        if expected_trap_token and expected_trap_token in entered_password:
-            cursor.execute("UPDATE users SET is_blocked=1 WHERE username=?", (username,))
-            try:
-                cursor.execute("UPDATE bilgi SET Parola_Iptal='1' WHERE TC=?", (username,))
-            except sqlite3.OperationalError:
-                pass
-            conn.commit()
-            conn.close()
-            self.show_message(f"SECURITY ALERT: Trap token entered!\nAccount for '{first_name}' has been BLOCKED.", is_blocked=True)
-            return
-
-        # 2. Expected 4-character Token Sequence Validation
-        expected_tokens = "".join([self.current_tokens.get(idx, "") for idx in password_item_indices])
-
-        if entered_password == expected_tokens:
-            self.show_message(f"Welcome, {first_name} {last_name}! Login Successful.", is_error=False)
+        kontrol = 0
+        if len(data) == 0:
+            self.uyari("User not found!")
+        elif str(data[0][4]) == "1":
+            self.uyari("This user account is BLOCKED!")
         else:
-            self.show_message("Invalid dynamic password! Please try again.", is_error=True)
+            try:
+                son = 5  # ComboBox la girilen şifre adeti (4 normal + 1 tuzak)
+                data1 = (data[0][3])
+                data1 = data1.strip("[")
+                data1 = data1.strip("]")
+                data1 = data1.split(",")
+                k = 0
+                data_iptal_secimi = data1[son - 1]
+                data1.pop()
 
-        conn.close()
+                # Security Trap Check: 5th item entered -> Block Account
+                trap_index = int(data_iptal_secimi.strip(" ")) - 1
+                trap_char = self.sayilar_1[trap_index] if trap_index < len(self.sayilar_1) else ""
+                if trap_char and trap_char in self.yazi_parola.text():
+                    try:
+                        self.cursor.execute("Update users set is_blocked = 1 where username = ?", (self.yazi_tckimlik.text(),))
+                    except sqlite3.OperationalError:
+                        pass
+                    self.cursor.execute("Update bilgi set Parola_Iptal = 1 where TC = ?", (self.yazi_tckimlik.text(),))
+                    self.con.commit()
+                    self.uyari(
+                        "SECURITY ALERT: Trap token entered!\nAccount for {} has been BLOCKED.".format(data[0][0]))
+                    kontrol = 1
 
-    def open_register_window(self):
+                # Verify 4-character token sequence
+                if kontrol == 0:
+                    for i in data1:
+                        i = int(i.strip(" "))
+                        # 1 character per image check (k:k+1)
+                        if self.sayilar_1[i - 1] != self.yazi_parola.text()[k:k + 1]:
+                            self.uyari("Invalid Dynamic Password!")
+                            kontrol = 1
+                            break
+                        k += 1
+
+                    if kontrol == 0:
+                        self.uyari("Login Successful! Welcome {}".format(data[0][0]))
+
+            except IndexError:
+                self.etiket_uyari.setText("Please fill in all fields!!!")
+
+    def uyari(self, notu):
+        self.etiket_uyari.setText(notu)
+        self.etiket_uyari.setStyleSheet("font:20px;background-color:#0055ff;color:white;padding:5px;")
+
+    def parola_belirle(self):
         self.close()
-        self.register_window = RegisterWindow(self)
-        self.register_window.show()
+        self.parola_olustur = Parola(self)
+
+    def sayi_uret(self):
+        self.sayac_say = 120
+        if self.saniye_ilk_baslangic == 0:
+            self.timer = QTimer(self)
+            self.timer.timeout.connect(self.sayac)
+            self.timer.start(1000)
+            self.saniye_ilk_baslangic = 1
+        self.buton_giris.setEnabled(1)
+        self.sayilar_1 = []
+        sayi_kontrol = []
+
+        # Single character token pools (Digits, Letters, Symbols)
+        sifre_karakterleri_1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+        sifre_karakterleri_2 = ["q", "w", "e", "r", "t", "y", "u", "p", "a", "s", "d", "f", "g", "h", "j", "k", "z", "x", "c", "v", "b", "n", "m"]
+        sifre_karakterleri_3 = ["Q", "W", "E", "R", "T", "Y", "U", "P", "A", "S", "D", "F", "G", "H", "J", "K", "Z", "X", "C", "V", "B", "N", "M"]
+        sifre_karakterleri_4 = ["!", "+", "%", "&", "?", "*", "$", "@", "_", "#"]
+        sifre_karakterleri = [sifre_karakterleri_1, sifre_karakterleri_2, sifre_karakterleri_3, sifre_karakterleri_4]
+
+        # Generate 1 unique character token per image
+        for i in self.sayilar:
+            kutuya_yazilacak_sayi = ""
+            for k in range(1, 20):
+                kutuya_yazilacak_sayi = random.choice(random.choice(sifre_karakterleri))
+                if sayi_kontrol.count(kutuya_yazilacak_sayi) == 0:
+                    break
+            sayi_kontrol.append(kutuya_yazilacak_sayi)
+            i.setText(kutuya_yazilacak_sayi)
+
+        for i in self.sayilar:
+            i.setStyleSheet("font:25px;background-color:{}".format("#ffff7f"))
+
+        for i in self.sayilar:
+            self.sayilar_1.append(i.text())
+
+    def ana_tablo(self):
+        # 8 items grid table (4 items x 2 rows)
+        sayac = 1
+        self.sayilar = []
+        self.etiketler = []
+        self.etiket_resimler = []
+        self.v_boxlar = []
+        self.h_boxlar = []
+        self.abc = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"]
+        self.h_box_sira_1 = PyQt5.QtWidgets.QHBoxLayout()
+        self.h_box_sira_2 = PyQt5.QtWidgets.QHBoxLayout()
+        self.v_box_ust = PyQt5.QtWidgets.QVBoxLayout()
+
+        for i in range(1, 3):
+            for j in range(1, 5):
+                self.a = QPixmap("resimler/{}.png".format(sayac))
+                self.b = PyQt5.QtWidgets.QLabel()
+                self.c = PyQt5.QtWidgets.QLabel()
+                self.d = PyQt5.QtWidgets.QLabel()
+                self.e = PyQt5.QtWidgets.QVBoxLayout()
+                self.f = PyQt5.QtWidgets.QHBoxLayout()
+                self.c.setText(self.abc[sayac - 1])
+                self.c.setFont(QFont(None, 18))
+                self.d.setPixmap(self.a)
+                self.f.addWidget(self.c)
+                self.f.addWidget(self.d)
+                self.e.addWidget(self.b)
+                self.e.addLayout(self.f)
+                self.sayilar.append(self.b)
+                self.etiketler.append(self.c)
+                self.etiket_resimler.append(self.d)
+                self.h_boxlar.append(self.f)
+                if sayac <= 4:
+                    self.h_box_sira_1.addLayout(self.e)
+                else:
+                    self.h_box_sira_2.addLayout(self.e)
+                sayac += 1
+        self.v_box_ust.addLayout(self.h_box_sira_1)
+        self.v_box_ust.addLayout(self.h_box_sira_2)
 
 
-class RegisterWindow(PyQt5.QtWidgets.QWidget):
-    def __init__(self, main_window):
+class Parola(PyQt5.QtWidgets.QWidget):
+    def __init__(self, giris):
         super().__init__()
-        self.main_window = main_window
-
-        self.input_fname = None
-        self.input_lname = None
-        self.input_uname = None
-        self.combos = []
-        self.lbl_status = None
-        self.btn_cancel = None
-        self.btn_confirm = None
-
+        self.giris = giris
         self.init_ui()
+        self.show()
+        self.parola = []
 
     def init_ui(self):
         self.setWindowTitle("Set Password & Registration - DynamicPass")
         self.showMaximized()
+        self.con = sqlite3.connect("veriler.db")
+        self.cursor = self.con.cursor()
+        self.cursor.execute("create table if not exists bilgi (Ad TEXT,Soyad TEXT,TC TEXT,Parola TEXT,Parola_Iptal INT)")
+        self.cursor.execute("create table if not exists users (first_name TEXT,last_name TEXT,username TEXT PRIMARY KEY,password_sequence TEXT,is_blocked INTEGER DEFAULT 0)")
 
-        # Top Section: 8 Card Previews (4x2)
-        v_box_top = PyQt5.QtWidgets.QVBoxLayout()
-        h_box_row1 = PyQt5.QtWidgets.QHBoxLayout()
-        h_box_row2 = PyQt5.QtWidgets.QHBoxLayout()
+        self.onay_penceresi = PyQt5.QtWidgets.QWidget()
+        self.h_box_combo = PyQt5.QtWidgets.QHBoxLayout()
+        self.h_box_buton = PyQt5.QtWidgets.QHBoxLayout()
+        self.v_box_tumu = PyQt5.QtWidgets.QVBoxLayout()
+        self.combo_1 = PyQt5.QtWidgets.QComboBox()
+        self.combo_2 = PyQt5.QtWidgets.QComboBox()
+        self.combo_3 = PyQt5.QtWidgets.QComboBox()
+        self.combo_4 = PyQt5.QtWidgets.QComboBox()
+        self.combo_5 = PyQt5.QtWidgets.QComboBox()
+        self.combo_1.setFont(QFont(None, 15))
+        self.combo_2.setFont(QFont(None, 15))
+        self.combo_3.setFont(QFont(None, 15))
+        self.combo_4.setFont(QFont(None, 15))
+        self.combo_5.setFont(QFont(None, 15))
+        self.combo_5.setDisabled(1)
+        self.combo_5.setStyleSheet("background-color: rgb(0, 0, 0);color: rgb(255, 0, 0);")
+        self.buton_parola_onay = PyQt5.QtWidgets.QPushButton("CONFIRM")
+        self.buton_cikis = PyQt5.QtWidgets.QPushButton("EXIT")
+        self.etiket_uyari = PyQt5.QtWidgets.QLabel()
+        self.combo()
 
-        for index, (code, title, img_name) in enumerate(ITEMS_POOL, start=1):
-            card_hbox = PyQt5.QtWidgets.QHBoxLayout()
-            lbl_code = PyQt5.QtWidgets.QLabel(code)
-            lbl_code.setFont(QFont("Arial", 14, QFont.Bold))
+        self.aciklama = PyQt5.QtWidgets.QLabel("Select 4 items for your password sequence. You can select the same items.")
+        self.aciklama.setStyleSheet("font:18px;background-color:pink;padding:4px;")
+        self.etiket_ad = PyQt5.QtWidgets.QLabel("FIRST NAME")
+        self.etiket_soyad = PyQt5.QtWidgets.QLabel("LAST NAME")
+        self.etiket_tc = PyQt5.QtWidgets.QLabel("USERNAME")
+        self.etiket_aciklama = PyQt5.QtWidgets.QLabel("Enter First Name, Last Name and Username")
+        self.etiket_aciklama.setStyleSheet("font:18px;background-color:pink;padding:4px;")
+        self.etiket_secimler = PyQt5.QtWidgets.QLabel(
+            "• Steps 1-4 form your true graphical password.\n"
+            "• Step 5 is a SECURITY TRAP item. If anyone enters Step 5's token, the account will be BLOCKED!")
+        self.etiket_secimler.setStyleSheet("font:15px;background-color:pink;padding:4px;")
 
-            lbl_img = PyQt5.QtWidgets.QLabel()
-            img_path = os.path.join("resimler", img_name)
-            if os.path.exists(img_path):
-                lbl_img.setPixmap(QPixmap(img_path).scaled(50, 50, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.yazi_ad = PyQt5.QtWidgets.QLineEdit()
+        self.yazi_soyad = PyQt5.QtWidgets.QLineEdit()
+        self.yazi_tc = PyQt5.QtWidgets.QLineEdit()
+
+        self.v_box_etiket = PyQt5.QtWidgets.QVBoxLayout()
+        self.v_box_yazi = PyQt5.QtWidgets.QVBoxLayout()
+        self.h_box_giris = PyQt5.QtWidgets.QHBoxLayout()
+        self.v_box_etiket.addWidget(self.etiket_ad)
+        self.v_box_etiket.addWidget(self.etiket_soyad)
+        self.v_box_etiket.addWidget(self.etiket_tc)
+        self.v_box_yazi.addWidget(self.yazi_ad)
+        self.v_box_yazi.addWidget(self.yazi_soyad)
+        self.v_box_yazi.addWidget(self.yazi_tc)
+        self.h_box_giris.addStretch()
+        self.h_box_giris.addLayout(self.v_box_etiket)
+        self.h_box_giris.addLayout(self.v_box_yazi)
+        self.h_box_giris.addStretch()
+        self.ana_tablo()
+        self.v_box_tumu.addLayout(self.v_box_ust)
+        self.v_box_tumu.addWidget(self.etiket_aciklama)
+        self.v_box_tumu.addLayout(self.h_box_giris)
+        self.v_box_tumu.addWidget(self.aciklama)
+        self.h_box_combo.addWidget(self.combo_1)
+        self.h_box_combo.addWidget(self.combo_2)
+        self.h_box_combo.addWidget(self.combo_3)
+        self.h_box_combo.addWidget(self.combo_4)
+        self.h_box_combo.addWidget(self.combo_5)
+        self.combo_1.activated.connect(self.parola_secim)
+        self.combo_2.activated.connect(self.parola_secim)
+        self.combo_3.activated.connect(self.parola_secim)
+        self.combo_4.activated.connect(self.parola_secim)
+        self.v_box_tumu.addLayout(self.h_box_combo)
+        self.v_box_tumu.addWidget(self.etiket_secimler)
+        self.h_box_buton.addStretch()
+        self.h_box_buton.addWidget(self.buton_cikis)
+        self.h_box_buton.addWidget(self.buton_parola_onay)
+        self.h_box_buton.addStretch()
+        self.v_box_tumu.addWidget(self.etiket_uyari)
+        self.v_box_tumu.addLayout(self.h_box_buton)
+        self.v_box_tumu.addStretch()
+        self.setLayout(self.v_box_tumu)
+        self.buton_cikis.clicked.connect(self.butona_basildi)
+        self.buton_parola_onay.clicked.connect(self.butona_basildi)
+
+    def butona_basildi(self):
+        sender = self.sender()
+        if sender.text() == "EXIT":
+            self.close()
+            self.giris.show()
+        if sender.text() == "CONFIRM":
+            if self.yazi_tc.text() != "" and self.yazi_ad.text() != "" and self.yazi_soyad.text() != "" and self.combo_1.currentIndex() != 0 and self.combo_2.currentIndex() != 0 and self.combo_3.currentIndex() != 0 and self.combo_4.currentIndex() != 0 and self.combo_5.currentIndex() != 0:
+                self.cursor.execute("select * from bilgi where TC =?", (self.yazi_tc.text(),))
+                data = self.cursor.fetchall()
+                if len(data) == 0:
+                    self.parola.append(self.parola_1)
+                    self.parola.append(self.parola_2)
+                    self.parola.append(self.parola_3)
+                    self.parola.append(self.parola_4)
+                    self.parola.append(self.parola_5)
+
+                    # Save to both legacy and new schema tables
+                    self.cursor.execute("insert into bilgi values(?,?,?,?,?)", (
+                        self.yazi_ad.text(), self.yazi_soyad.text(), self.yazi_tc.text(), str(self.parola), "0"))
+                    try:
+                        self.cursor.execute("insert into users values(?,?,?,?,0)", (
+                            self.yazi_ad.text(), self.yazi_soyad.text(), self.yazi_tc.text(), str(self.parola)))
+                    except sqlite3.OperationalError:
+                        pass
+                    self.con.commit()
+                    self.onay_penceresi_ekrani()
+                else:
+                    self.etiket_uyari.setText("A password already exists for this username!")
             else:
-                lbl_img.setText("[Img]")
+                self.etiket_uyari.setText("Please fill in all fields!")
 
-            card_hbox.addWidget(lbl_code)
-            card_hbox.addWidget(lbl_img)
+    def onay_penceresi_ekrani(self):
+        self.onay_penceresi.setGeometry(500, 250, 400, 200)
+        self.etiket_bilgi = PyQt5.QtWidgets.QLabel()
+        self.etiket_bilgi_2 = PyQt5.QtWidgets.QLabel(
+            "Congratulations! Your password has been set.\n"
+            "You will be redirected to the login screen.\n"
+            "Enter the dynamic tokens on your selected icons sequentially into the password field.\n"
+            "Step 5 is a security trap item; entering its token will BLOCK the account!")
+        self.v_box_onay_penceresi = PyQt5.QtWidgets.QVBoxLayout()
+        self.h_box_resimler = PyQt5.QtWidgets.QHBoxLayout()
+        self.etiket_resim_1 = PyQt5.QtWidgets.QLabel()
+        self.etiket_resim_2 = PyQt5.QtWidgets.QLabel()
+        self.etiket_resim_3 = PyQt5.QtWidgets.QLabel()
+        self.etiket_resim_4 = PyQt5.QtWidgets.QLabel()
+        self.etiket_resim_5 = PyQt5.QtWidgets.QLabel()
+        self.tamam_buton = PyQt5.QtWidgets.QPushButton("OK")
+        self.h_box_resimler.addWidget(self.etiket_resim_1)
+        self.h_box_resimler.addWidget(self.etiket_resim_2)
+        self.h_box_resimler.addWidget(self.etiket_resim_3)
+        self.h_box_resimler.addWidget(self.etiket_resim_4)
+        self.h_box_resimler.addWidget(self.etiket_resim_5)
+        self.v_box_onay_penceresi.addLayout(self.h_box_resimler)
+        self.v_box_onay_penceresi.addWidget(self.etiket_bilgi)
+        self.v_box_onay_penceresi.addWidget(self.etiket_bilgi_2)
+        self.v_box_onay_penceresi.addWidget(self.tamam_buton, -5)
+        self.parola_resim_1 = QPixmap("resimler/{}.png".format(self.parola_1))
+        self.parola_resim_2 = QPixmap("resimler/{}.png".format(self.parola_2))
+        self.parola_resim_3 = QPixmap("resimler/{}.png".format(self.parola_3))
+        self.parola_resim_4 = QPixmap("resimler/{}.png".format(self.parola_4))
+        self.parola_resim_5 = QPixmap("resimler/{}.png".format(self.parola_5))
+        self.etiket_resim_1.setPixmap(self.parola_resim_1)
+        self.etiket_resim_2.setPixmap(self.parola_resim_2)
+        self.etiket_resim_3.setPixmap(self.parola_resim_3)
+        self.etiket_resim_4.setPixmap(self.parola_resim_4)
+        self.etiket_resim_5.setPixmap(self.parola_resim_5)
+        self.etiket_resim_5.setStyleSheet("border: 5px solid red;")
+        self.onay_penceresi.setLayout(self.v_box_onay_penceresi)
+        self.etiket_bilgi.setText(
+            self.combo_1.currentText() + "   " + self.combo_2.currentText() + "   " + self.combo_3.currentText() + "   " + self.combo_4.currentText() + "   " + self.combo_5.currentText())
+        self.onay_penceresi.show()
+        self.tamam_buton.clicked.connect(self.tamam_buton_fonk)
 
-            if index <= 4:
-                h_box_row1.addLayout(card_hbox)
-            else:
-                h_box_row2.addLayout(card_hbox)
-
-        v_box_top.addLayout(h_box_row1)
-        v_box_top.addLayout(h_box_row2)
-
-        # Form Controls
-        lbl_info = PyQt5.QtWidgets.QLabel("Enter User Details and Select Password Steps")
-        lbl_info.setFont(QFont("Arial", 13, QFont.Bold))
-        lbl_info.setAlignment(Qt.AlignCenter)
-
-        self.input_fname = PyQt5.QtWidgets.QLineEdit()
-        self.input_lname = PyQt5.QtWidgets.QLineEdit()
-        self.input_uname = PyQt5.QtWidgets.QLineEdit()
-
-        self.input_fname.setPlaceholderText("First Name")
-        self.input_lname.setPlaceholderText("Last Name")
-        self.input_uname.setPlaceholderText("Username")
-
-        form_grid = PyQt5.QtWidgets.QGridLayout()
-        form_grid.addWidget(PyQt5.QtWidgets.QLabel("First Name:"), 0, 0)
-        form_grid.addWidget(self.input_fname, 0, 1)
-        form_grid.addWidget(PyQt5.QtWidgets.QLabel("Last Name:"), 1, 0)
-        form_grid.addWidget(self.input_lname, 1, 1)
-        form_grid.addWidget(PyQt5.QtWidgets.QLabel("Username:"), 2, 0)
-        form_grid.addWidget(self.input_uname, 2, 1)
-
-        # Dropdowns setup
-        self.combos = [PyQt5.QtWidgets.QComboBox() for _ in range(5)]
-        combo_options = ["Select Item"] + [f"{code} - {title.split('-')[1]}" for code, title, _ in ITEMS_POOL]
-
-        for cb in self.combos:
-            cb.addItems(combo_options)
-            cb.setFont(QFont("Arial", 10))
-
-        # 5th combo is Trap combo
-        self.combos[4].setDisabled(True)
-        self.combos[4].setStyleSheet("background-color: #ffe6e6; color: #b30000; font-weight: bold;")
-
-        combo_hbox = PyQt5.QtWidgets.QHBoxLayout()
-        for i, cb in enumerate(self.combos):
-            lbl_step = PyQt5.QtWidgets.QLabel(f"Step {i+1}:" if i < 4 else "Trap Step 5:")
-            if i == 4:
-                lbl_step.setStyleSheet("color: red; font-weight: bold;")
-            vbox_cb = PyQt5.QtWidgets.QVBoxLayout()
-            vbox_cb.addWidget(lbl_step)
-            vbox_cb.addWidget(cb)
-            combo_hbox.addLayout(vbox_cb)
-
-        for i in range(4):
-            self.combos[i].activated.connect(self.on_combo_selected)
-
-        lbl_instructions = PyQt5.QtWidgets.QLabel(
-            "• Steps 1 to 4 form your true graphical password sequence.\n"
-            "• Step 5 is a SECURITY TRAP item. If anyone enters the character for Step 5, the account will be BLOCKED immediately!"
-        )
-        lbl_instructions.setStyleSheet("background-color: #e6f2ff; padding: 10px; border-radius: 5px; font-size: 11px;")
-
-        self.lbl_status = PyQt5.QtWidgets.QLabel("")
-        self.lbl_status.setAlignment(Qt.AlignCenter)
-
-        self.btn_cancel = PyQt5.QtWidgets.QPushButton("Back to Login")
-        self.btn_confirm = PyQt5.QtWidgets.QPushButton("Confirm & Save")
-        self.btn_confirm.setFont(QFont("Arial", 11, QFont.Bold))
-
-        self.btn_cancel.clicked.connect(self.go_back)
-        self.btn_confirm.clicked.connect(self.save_user)
-
-        btn_hbox = PyQt5.QtWidgets.QHBoxLayout()
-        btn_hbox.addWidget(self.btn_cancel)
-        btn_hbox.addWidget(self.btn_confirm)
-
-        center_vbox = PyQt5.QtWidgets.QVBoxLayout()
-        center_vbox.addWidget(lbl_info)
-        center_vbox.addLayout(form_grid)
-        center_vbox.addSpacing(10)
-        center_vbox.addLayout(combo_hbox)
-        center_vbox.addWidget(lbl_instructions)
-        center_vbox.addWidget(self.lbl_status)
-        center_vbox.addLayout(btn_hbox)
-
-        center_hbox = PyQt5.QtWidgets.QHBoxLayout()
-        center_hbox.addStretch()
-        center_hbox.addLayout(center_vbox)
-        center_hbox.addStretch()
-
-        main_layout = PyQt5.QtWidgets.QVBoxLayout()
-        main_layout.addLayout(v_box_top)
-        main_layout.addStretch()
-        main_layout.addLayout(center_hbox)
-        main_layout.addStretch()
-
-        self.setLayout(main_layout)
-
-    def on_combo_selected(self):
-        selected_indices = [cb.currentIndex() for cb in self.combos[:4]]
-        if all(idx > 0 for idx in selected_indices):
-            self.combos[4].setEnabled(True)
-            model = self.combos[4].model()
-
-            if isinstance(model, QStandardItemModel):
-                for i in range(len(ITEMS_POOL) + 1):
-                    item = model.item(i)
-                    if item:
-                        item.setEnabled(True)
-
-                for idx in selected_indices:
-                    item = model.item(idx)
-                    if item:
-                        item.setEnabled(False)
-
-    def save_user(self):
-        fname = self.input_fname.text().strip()
-        lname = self.input_lname.text().strip()
-        uname = self.input_uname.text().strip()
-
-        choices = [cb.currentIndex() for cb in self.combos]
-
-        if not fname or not lname or not uname or any(c == 0 for c in choices):
-            self.lbl_status.setText("Please fill in all details and select all 5 items!")
-            self.lbl_status.setStyleSheet("color: red; font-weight: bold;")
-            return
-
-        conn = sqlite3.connect("veriler.db")
-        cursor = conn.cursor()
-
-        cursor.execute("SELECT username FROM users WHERE username=?", (uname,))
-        if cursor.fetchone():
-            self.lbl_status.setText("This username is already registered!")
-            self.lbl_status.setStyleSheet("color: red; font-weight: bold;")
-            conn.close()
-            return
-
-        seq_str = str(choices)  # Store list as string e.g. "[1, 3, 5, 2, 8]"
-        cursor.execute("INSERT INTO users (first_name, last_name, username, password_sequence, is_blocked) VALUES (?, ?, ?, ?, 0)",
-                       (fname, lname, uname, seq_str))
-        conn.commit()
-        conn.close()
-
-        PyQt5.QtWidgets.QMessageBox.information(
-            self,
-            "Registration Successful",
-            f"User '{fname} {lname}' registered successfully!\n\n"
-            f"Remember your sequence:\nSteps 1-4: Password\nStep 5: Security Trap Item"
-        )
-        self.go_back()
-
-    def go_back(self):
+    def tamam_buton_fonk(self):
+        self.onay_penceresi.close()
         self.close()
-        self.main_window.show()
+        self.giris.show()
+
+    def parola_secim(self):
+        self.parola_1 = self.combo_1.currentIndex()
+        self.parola_2 = self.combo_2.currentIndex()
+        self.parola_3 = self.combo_3.currentIndex()
+        self.parola_4 = self.combo_4.currentIndex()
+        self.parola_5 = self.combo_5.currentIndex()
+        if self.parola_1 * self.parola_2 * self.parola_3 * self.parola_4 != 0:
+            self.combo_5.addItems(self.secim_listesi)
+            self.combo_5.setDisabled(0)
+            self.combo_5.model().item(self.parola_1).setEnabled(False)
+            self.combo_5.model().item(self.parola_2).setEnabled(False)
+            self.combo_5.model().item(self.parola_3).setEnabled(False)
+            self.combo_5.model().item(self.parola_4).setEnabled(False)
+            self.combo_1.setDisabled(1)
+            self.combo_2.setDisabled(1)
+            self.combo_3.setDisabled(1)
+            self.combo_4.setDisabled(1)
+            self.combo_5.activated.connect(self.parola_secim)
+
+    def combo(self):
+        # 8 items selection pool
+        self.secim_listesi = ["Select Item", "A1-Microphone", "A2-Key", "A3-Scale", "A4-Egg", "A5-Chef",
+                              "A6-Factory", "A7-Snake", "A8-Bag"]
+        self.combo_1.addItems(self.secim_listesi)
+        self.combo_2.addItems(self.secim_listesi)
+        self.combo_3.addItems(self.secim_listesi)
+        self.combo_4.addItems(self.secim_listesi)
+
+    def ana_tablo(self):
+        # 8 items grid table preview
+        sayac = 1
+        self.h_box_sira_1 = PyQt5.QtWidgets.QHBoxLayout()
+        self.h_box_sira_2 = PyQt5.QtWidgets.QHBoxLayout()
+        self.v_box_ust = PyQt5.QtWidgets.QVBoxLayout()
+
+        for i in range(1, 3):
+            for j in range(1, 5):
+                self.a = QPixmap("resimler/{}.png".format(sayac))
+                self.c = PyQt5.QtWidgets.QLabel()
+                self.d = PyQt5.QtWidgets.QLabel()
+                self.f = PyQt5.QtWidgets.QHBoxLayout()
+                self.c.setText(self.giris.abc[sayac - 1])
+                self.c.setFont(QFont(None, 18))
+                self.d.setPixmap(self.a)
+                self.f.addWidget(self.c)
+                self.f.addWidget(self.d)
+                if sayac <= 4:
+                    self.h_box_sira_1.addLayout(self.f)
+                else:
+                    self.h_box_sira_2.addLayout(self.f)
+                sayac += 1
+        self.v_box_ust.addLayout(self.h_box_sira_1)
+        self.v_box_ust.addLayout(self.h_box_sira_2)
 
 
-if __name__ == "__main__":
-    app = PyQt5.QtWidgets.QApplication(sys.argv)
-    window = LoginWindow()
-    sys.exit(app.exec_())
+app = PyQt5.QtWidgets.QApplication(sys.argv)
+pencere = Pencere()
+sys.exit(app.exec_())
