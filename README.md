@@ -36,7 +36,7 @@ During each login session, the system automatically assigns **dynamic single-cha
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/your-username/dynamic-pass.git
+   git clone https://github.com/enginuzunoglu/dynamic-pass.git
    cd dynamic-pass
    ```
 
